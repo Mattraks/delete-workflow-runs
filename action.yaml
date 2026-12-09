@@ -42,11 +42,11 @@ inputs:
     required: false
     default: "false"
   check_branch_existence:
-    description: "Skip runs from existing branches (excludes main)"
+    description: "Skip runs from existing branches (excludes the default branch)"
     required: false
     default: "false"
   check_pullrequest_exist:
-    description: "Skip runs linked to pull requests"
+    description: "Skip runs linked to open pull requests"
     required: false
     default: "false"
 branding:

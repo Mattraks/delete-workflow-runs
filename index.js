@@ -76,15 +76,19 @@ async function deleteRuns(runs, context, dryRun, octokit, owner, repo) {
  * @returns {boolean}
  */
 function shouldDeleteRun(run, options) {
-  const { checkPullRequestExist, checkBranchExistence, branchNames, allowedConclusions, retainDays = 0, skipAgeCheck = false } = options;
+  const { checkPullRequestExist, openPullRequestNumbers, checkBranchExistence, branchNames, allowedConclusions, retainDays = 0, skipAgeCheck = false } = options;
   if (run.status !== "completed") {
     core.debug(`💬 Skip: Run ${run.id} status=${run.status}`);
     return false;
   }
-  // Skip runs attached to pull requests (if requested).
+  // Skip runs attached to open pull requests (if requested).
   if (checkPullRequestExist && Array.isArray(run.pull_requests) && run.pull_requests.length > 0) {
-    core.debug(`💬 Skip: Run ${run.id} linked to PR(s)`);
-    return false;
+    // When open PR numbers are not resolved, fall back to protecting any linked PR.
+    const hasOpenPr = openPullRequestNumbers ? run.pull_requests.some(pr => openPullRequestNumbers.has(pr?.number)) : true;
+    if (hasOpenPr) {
+      core.debug(`💬 Skip: Run ${run.id} linked to open PR(s)`);
+      return false;
+    }
   }
   // Skip if branch still exists
   const headBranch = run.head_branch ?? "";
@@ -208,13 +212,15 @@ async function run() {
     // ---------------------- 4. Fetch Branches (if needed) ----------------------
     let branchNames = [];
     if (checkBranchExistence) {
+      const { data: repository } = await octokit.rest.repos.get({ owner: repoOwner, repo: repoName });
+      const defaultBranch = repository.default_branch;
       branchNames = (
         await octokit.paginate(octokit.rest.repos.listBranches, {
           owner: repoOwner,
           repo: repoName,
           per_page: 100,
-        })).map(b => b.name);
-      core.info(`💬 Found ${branchNames.length} branches`);
+        })).map(b => b.name).filter(name => name !== defaultBranch);
+      core.info(`💬 Found ${branchNames.length} branches (excluding default branch "${defaultBranch}")`);
     }
     // ---------------------- 5. Filter Workflows ----------------------
     let filteredWorkflows = workflows;
@@ -256,6 +262,7 @@ async function run() {
     }
     // ---------------------- 7. Process Each Workflow ----------------------
     const allowedConclusions = deleteRunByConclusionPattern.toUpperCase() === "ALL" ? [] : splitPattern(deleteRunByConclusionPattern).map(c => c.toLowerCase());
+    const pullRequestOpenCache = new Map(); // pull_number -> whether the PR is open
     for (const workflow of filteredWorkflows) {
       core.startGroup(`Processing: ${workflow.name} (ID: ${workflow.id})`);
       const runs = await octokit.paginate(octokit.rest.actions.listWorkflowRuns, {
@@ -264,10 +271,36 @@ async function run() {
         workflow_id: workflow.id,
         per_page: 100,
       });
+      // Resolve linked PR states; only runs attached to open PRs are protected.
+      const openPullRequestNumbers = new Set();
+      if (checkPullRequestExist) {
+        const pullNumbers = new Set();
+        for (const workflowRun of runs)
+          for (const pr of workflowRun.pull_requests ?? []) {
+            if (typeof pr?.number === "number")
+              pullNumbers.add(pr.number);
+          }
+        const uncached = [...pullNumbers].filter(number => !pullRequestOpenCache.has(number));
+        await Promise.all(uncached.map(async number => {
+          try {
+            const { data } = await octokit.rest.pulls.get({ owner: repoOwner, repo: repoName, pull_number: number });
+            pullRequestOpenCache.set(number, data.state === "open");
+          } catch (err) {
+            // Fail safe: an unknown PR state is treated as open so its runs are kept.
+            core.warning(`⚠️ Failed to fetch PR #${number} (${err?.message ?? err}), treating it as open`);
+            pullRequestOpenCache.set(number, true);
+          }
+        }));
+        for (const number of pullNumbers) {
+          if (pullRequestOpenCache.get(number))
+            openPullRequestNumbers.add(number);
+        }
+      }
       // Pre-filter (branch, PR, conclusion, etc.)
       const candidates = runs.filter(run =>
         shouldDeleteRun(run, {
           checkPullRequestExist,
+          openPullRequestNumbers,
           checkBranchExistence,
           branchNames,
           allowedConclusions,

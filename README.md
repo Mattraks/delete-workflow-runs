@@ -25,8 +25,8 @@ A GitHub Action to delete workflow runs in a repository. This Action uses JavaSc
 | `delete_workflow_by_state_pattern` | (empty) | Filter workflows by state (comma-separated): `active`, `deleted`, `disabled_fork`, `disabled_inactivity`, `disabled_manually`. Use `ALL` for all states. |
 | `delete_run_by_conclusion_pattern` | (empty) | Filter runs by conclusion (comma-separated): `action_required`, `cancelled`, `failure`, `skipped`, `success`. Use `ALL` for all conclusions. |
 | `dry_run` | `false` | If `true`, simulate deletions and only log actions without performing them. |
-| `check_branch_existence` | `false` | If `true`, skip deletion for runs linked to an existing branch. Note: default branch (e.g., `main`) can be excluded from deletion checks as configured. |
-| `check_pullrequest_exist` | `false` | If `true`, skip deletion for runs linked to a pull request. |
+| `check_branch_existence` | `false` | If `true`, skip deletion for runs linked to an existing branch. Note: the default branch (e.g., `main`) is excluded from this check, so its runs can still be deleted. |
+| `check_pullrequest_exist` | `false` | If `true`, skip deletion for runs linked to an open pull request. |
 | `baseUrl` | `GitHub API base` | Optional GitHub Enterprise API base URL (e.g. `https://github.mycompany.com/api/v3`). Set when using GitHub Enterprise / GHES. |
 
 **New inputs in v2.1.0:**
@@ -244,7 +244,7 @@ To build the Action locally:
 - When filtering by workflow name/filename or conclusions, ensure your patterns match the targets you expect. Consider testing on a small repo first.
 - The Action will not delete runs that are linked to open pull requests if `check_pullrequest_exist` is set to `true`.
 - For `delete_workflow_pattern`, use `|` to supply multiple alternative patterns (logical OR). Example: `build|deploy` matches either "build" or "deploy".
-- For `use_daily_retention: true`, the minimum number of runs per day will be retained; excess runs for the same day can be deleted if older than `retain_days`.
+- For `use_daily_retention: true`, runs older than `retain_days` are all deleted. Within the last `retain_days` days, the newest `keep_minimum_runs` runs per day are retained and any excess runs for that day are deleted.
 - Orphan workflow runs (belonging to deleted workflows) are automatically identified and can be deleted.
 - For cross-repository execution, ensure the token provided has necessary scopes (PAT with `repo` for private repos / cross-repo operations).
 
