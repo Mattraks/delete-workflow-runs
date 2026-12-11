@@ -1,4 +1,4 @@
-# Delete Workflow Runs v2.1.0
+# Delete Workflow Runs v2.1.1
 
 A GitHub Action to delete workflow runs in a repository. This Action uses JavaScript and interacts with the GitHub API to manage workflow runs efficiently.
 
@@ -9,7 +9,8 @@ A GitHub Action to delete workflow runs in a repository. This Action uses JavaSc
 - Deletes orphan workflow runs (runs for deleted workflows).
 - Supports filtering by workflow name, filename, state, or run conclusion.
 - Includes a dry-run mode to simulate deletions without making changes.
-- Skips runs linked to active branches or pull requests (optional).
+- Skips runs linked to active branches (excluding the default branch) or open pull requests (optional).
+- Reports `deleted_count`, `skipped_count`, `failed_count`, `workflow_failed_count`, and `retained_count` as outputs, plus a summary table in the job summary.
 - Optimized to avoid uploading `node_modules` by bundling code with `@vercel/ncc`.
 
 ## Inputs (summary)
@@ -33,6 +34,14 @@ A GitHub Action to delete workflow runs in a repository. This Action uses JavaSc
 - `use_daily_retention`: Keep minimum runs per day.
 - Improved `delete_workflow_pattern` matching (supports name or filename).
 
+**New in v2.1.1:**
+- Action outputs (`deleted_count`, `skipped_count`, `failed_count`, `workflow_failed_count`, `retained_count`) and a Job Summary table.
+- `check_pullrequest_exist` now protects only runs linked to **open** pull requests; runs linked to closed/merged pull requests are eligible for deletion again. If a pull request state cannot be fetched, its runs are conservatively kept.
+- `check_branch_existence` excludes the repository default branch from the check.
+- Deletions and pull-request lookups run with bounded concurrency; a run that is already gone (404) counts as deleted.
+- `retain_days` and `keep_minimum_runs` must be non-negative integers; invalid values fail the Action instead of silently misbehaving.
+- Runs with missing or invalid `created_at` dates are retained rather than deleted on a guess.
+
 Notes:
 - Input names reflect the action's expected input keys. Do not change names in your workflow unless you have updated the Action code accordingly.
 - If an input has a default value, it is optional in your workflow inputs.
@@ -42,9 +51,32 @@ Notes:
 
 The token used must allow the Action to list and delete workflow runs. Recommended permission set for the GitHub App/Token used:
 - actions: write
-- contents: read
+- contents: read (required when `check_branch_existence: true`, to list branches and read the default branch)
+- pull-requests: read (required when `check_pullrequest_exist: true`, to check whether linked pull requests are open)
 
 Using `${{ github.token }}` in workflows is recommended for the current repository. For cross-repository operations or if you need broader scope, use a Personal Access Token (PAT) with `repo` scope and appropriate permissions.
+
+## Outputs
+
+| Output | Description |
+|---|---|
+| `deleted_count` | Number of workflow runs actually deleted (stays `0` in dry-run mode) |
+| `skipped_count` | Number of runs skipped in dry-run mode (simulated deletions) |
+| `failed_count` | Number of workflow runs that failed to delete |
+| `workflow_failed_count` | Number of workflows that failed to process (not included in `failed_count`) |
+| `retained_count` | Number of runs retained by the retention policy (regular workflows only; orphan runs are never retained) |
+
+Example — fail a downstream step when cleanup had failures:
+
+```yaml
+- id: cleanup
+  uses: Mattraks/delete-workflow-runs@v2
+  with:
+    retain_days: 30
+    keep_minimum_runs: 6
+- if: steps.cleanup.outputs.failed_count != '0' || steps.cleanup.outputs.workflow_failed_count != '0'
+  run: echo "Cleanup failures: runs=${{ steps.cleanup.outputs.failed_count }}, workflows=${{ steps.cleanup.outputs.workflow_failed_count }}"
+```
 
 ## Setup
 
@@ -52,9 +84,9 @@ To use this Action in your workflows:
 
 - Reference a released tag, the major tag, or a specific commit SHA, for example:
   - uses: Mattraks/delete-workflow-runs@v2
-  - uses: Mattraks/delete-workflow-runs@v2.1.0
+  - uses: Mattraks/delete-workflow-runs@v2.1.1
   - uses: Mattraks/delete-workflow-runs@\<full-sha>
-- Ensure the workflow grants the Action the permissions it needs (actions: write, contents: read).
+- Ensure the workflow grants the Action the permissions it needs (`actions: write`; plus `contents: read` when `check_branch_existence: true` and `pull-requests: read` when `check_pullrequest_exist: true`).
 - Provide a token via the `token` input. For operations on repositories other than the workflow repository or for private repositories, use a PAT with `repo` scope (store it in GitHub Secrets).
 - Configure inputs (retain_days, keep_minimum_runs, delete_workflow_pattern, etc.) per your policy. See the Examples section below for typical workflows (scheduled, manual, matrix).
 - For GitHub Enterprise Server, set `baseUrl` to your API base (e.g. `https://github.mycompany.com/api/v3`).
@@ -233,7 +265,7 @@ jobs:
 
 To build the Action locally:
 
-1. Install dependencies: `npm install`
+1. Install dependencies: `npm install` (local builds require Node.js >= 22.24.0, the lowest still-supported official LTS line (Node 22 "Jod"); Node 20 is end-of-life. The Action itself runs on Node 24 LTS)
 2. Build the Action: `npm run build`
 3. Commit the `dist/` folder to the repository (this includes the compiled bundle).
 4. Keep `node_modules/` excluded by `.gitignore` to reduce repository size.
@@ -241,6 +273,7 @@ To build the Action locally:
 ## Troubleshooting & Notes
 
 - Use `dry_run: true` first to preview which runs would be deleted.
+- Enumeration failures (listing workflows, branches, or runs) abort the Action before anything is deleted; a failure while processing a single workflow does not stop the remaining workflows.
 - When filtering by workflow name/filename or conclusions, ensure your patterns match the targets you expect. Consider testing on a small repo first.
 - The Action will not delete runs that are linked to open pull requests if `check_pullrequest_exist` is set to `true`.
 - For `delete_workflow_pattern`, use `|` to supply multiple alternative patterns (logical OR). Example: `build|deploy` matches either "build" or "deploy".

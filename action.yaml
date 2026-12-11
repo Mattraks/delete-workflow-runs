@@ -49,6 +49,17 @@ inputs:
     description: "Skip runs linked to open pull requests"
     required: false
     default: "false"
+outputs:
+  deleted_count:
+    description: "Number of workflow runs actually deleted (in dry-run mode this stays 0)"
+  skipped_count:
+    description: "Number of runs skipped in dry-run mode (simulated deletions)"
+  failed_count:
+    description: "Number of workflow runs that failed to delete"
+  workflow_failed_count:
+    description: "Number of workflows that failed to process (not included in failed_count)"
+  retained_count:
+    description: "Number of runs retained by the retention policy (regular workflows only; orphan runs are never retained)"
 branding:
   icon: "trash"
   color: "red"
